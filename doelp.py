@@ -20,6 +20,7 @@ Methods
                     pivots for comparison.
 """
 from itertools import combinations
+import time
 import numpy as np
 
 TOL = 1e-9
@@ -56,10 +57,18 @@ def default_ranges(G, h, E, e, n, factor=10.0):
 # ----------------------------------------------------------------------------------------------
 # 1. Extreme-vertices design
 # ----------------------------------------------------------------------------------------------
-def extreme_vertices(G, h, E=None, e=None, U=None, tol=1e-7):
-    """All vertices of {Gx<=h, Ex=e, 0<=x<=U}. Returns (V, active_sets, n_systems)."""
+def extreme_vertices(G, h, E=None, e=None, U=None, tol=1e-7, n=None):
+    """All vertices of {Gx<=h, Ex=e, x>=0, x<=U} (U optional; omit for the original LP).
+
+    Tolerances (stated in the paper): a candidate system is skipped when its matrix has
+    condition number above 1e10 (rank-deficient); a solution is feasible when every row holds to
+    within tol*(1+|rhs|); two solutions are the same vertex when they agree to within
+    tol*(1+|x|) in every coordinate. A degenerate vertex (more than n active rows) is produced by
+    several systems but counted once; n_degenerate reports how many such vertices were found.
+    Returns (V, active_sets, n_systems, n_degenerate)."""
     G = None if G is None else np.atleast_2d(np.asarray(G, float))
-    n = (G.shape[1] if G is not None else np.atleast_2d(E).shape[1])
+    if n is None:
+        n = (G.shape[1] if G is not None else np.atleast_2d(E).shape[1])
     A, b, tags = build_region(G, h, n, U)
     Eq = np.zeros((0, n)) if E is None else np.atleast_2d(np.asarray(E, float))
     eq = np.zeros(0) if e is None else np.atleast_1d(np.asarray(e, float))
@@ -68,53 +77,81 @@ def extreme_vertices(G, h, E=None, e=None, U=None, tol=1e-7):
     for S in combinations(range(len(b)), k):
         M = np.vstack([Eq, A[list(S)]]); r = np.concatenate([eq, b[list(S)]])
         nsys += 1
-        if abs(np.linalg.det(M)) < 1e-12:
+        if np.linalg.cond(M) > 1e10:
             continue
         x = np.linalg.solve(M, r)
-        if np.all(A @ x <= b + tol) and (Eq.shape[0] == 0 or np.allclose(Eq @ x, eq, atol=tol)):
-            if not any(np.allclose(x, v, atol=1e-7) for v in V):
+        if np.all(A @ x <= b + tol * (1 + np.abs(b))) and (
+                Eq.shape[0] == 0 or np.all(np.abs(Eq @ x - eq) <= tol * (1 + np.abs(eq)))):
+            if not any(np.all(np.abs(x - v) <= tol * (1 + np.abs(v))) for v in V):
                 V.append(x); act.append([tags[s] for s in S])
-    return np.array(V), act, nsys
+    V = np.array(V).reshape(-1, n)
+    ndeg = sum(int(np.sum(np.abs(A @ v - b) <= tol * (1 + np.abs(b))) + Eq.shape[0] > n) for v in V)
+    return V, act, nsys, ndeg
 
 
-def evd_solve(c, G, h, E=None, e=None, U=None, expand=10.0, response=None):
-    """Extreme-vertices design route to the LP optimum (maximization).
-    response(x) -> observed z; default = exact c'x."""
+def extreme_rays(G, E=None, n=None, tol=1e-7):
+    """Extreme rays of the recession cone K = {d : Gd<=0, Ed=0, d>=0}, normalised so that
+    sum(d) = 1. Because d>=0, K is pointed and its extreme rays are the vertices of K with the
+    normalising row added; the same enumeration as extreme_vertices() is used."""
+    G = None if G is None else np.atleast_2d(np.asarray(G, float))
+    if n is None:
+        n = (G.shape[1] if G is not None else np.atleast_2d(E).shape[1])
+    Eq = np.ones((1, n)) if E is None else np.vstack([np.atleast_2d(np.asarray(E, float)), np.ones(n)])
+    eq = np.zeros(Eq.shape[0]); eq[-1] = 1.0
+    h0 = None if G is None else np.zeros(G.shape[0])
+    D, _, nsys, _ = extreme_vertices(G, h0, Eq, eq, None, tol, n)
+    return D, nsys
+
+
+def evd_solve(c, G, h, E=None, e=None, U=None, response=None, rays=True):
+    """Extreme-vertices design route to the LP optimum (maximization), in three steps:
+    (1) feasibility: the region {Gx<=h, Ex=e, x>=0} is pointed because x>=0, so it is empty if and
+        only if it has no vertex [Bertsimas & Tsitsiklis, Thm 2.6];
+    (2) optimum: run the response at every vertex and every extreme ray of the recession cone; the
+        LP is unbounded if and only if some ray has c'd > 0 (exact test, no artificial ranges);
+        otherwise the best vertex is optimal;
+    (3) alternative optima: the optimal face is conv(tied vertices) + cone(rays with c'd = 0).
+    response(x) -> observed z; default = exact c'x.  U = optional practical factor ranges."""
     c = np.asarray(c, float); n = len(c)
-    if U is None:
-        U = default_ranges(G, h, E, e, n)
     resp = response if response is not None else (lambda x: float(c @ x))
-    V, act, nsys = extreme_vertices(G, h, E, e, U)
+    V, act, nsys, ndeg = extreme_vertices(G, h, E, e, U, n=n)
     if len(V) == 0:
         return dict(status="infeasible", runs=0, systems=nsys)
     z = np.array([resp(v) for v in V])
     best = z.max()
     ties = np.where(z >= best - 1e-7 * max(1, abs(best)))[0]
-    i = ties[0]
-    # unboundedness check: optimum touches an artificial range -> expand range and re-run
-    touches = [j for j in range(n) if abs(V[i][j] - U[j]) < 1e-7]
-    status = "optimal"
-    if touches:
-        V2, _, nsys2 = extreme_vertices(G, h, E, e, U * expand)
-        z2 = max(resp(v) for v in V2)
-        nsys += nsys2
-        if z2 > best * (1 + 1e-6) + 1e-9:
-            status = "unbounded"
-    return dict(status=status, x=V[i], z=best, n_alt=len(ties), alt=V[ties], runs=len(V),
-                systems=nsys, vertices=V, zv=z)
+    out = dict(status="optimal", x=V[ties[0]], z=best, n_alt=len(ties), alt=V[ties], runs=len(V),
+               systems=nsys, vertices=V, zv=z, n_degenerate=ndeg, rays=np.zeros((0, n)), ray_systems=0)
+    if rays and U is None:
+        D, nsr = extreme_rays(G, E, n)
+        out["rays"] = D; out["ray_systems"] = nsr
+        if len(D):
+            cd = D @ c
+            if cd.max() > 1e-9 * (1 + np.abs(c).sum()):
+                out["status"] = "unbounded"; out["ray"] = D[int(np.argmax(cd))]
+            out["flat_rays"] = D[np.abs(cd) <= 1e-9 * (1 + np.abs(c).sum())]
+    return out
 
 
 # ----------------------------------------------------------------------------------------------
 # 2. Constrained steepest ascent (RSM path with active set)
 # ----------------------------------------------------------------------------------------------
-def _independent(rows, new):
+def _independent(rows, new, tol=1e-8):
+    """True if the row `new` is not in the span of `rows` (rows scaled to unit length; the
+    relative residual of the least-squares projection must exceed tol)."""
+    nn = np.linalg.norm(new)
+    if nn <= TOL:
+        return False
     if len(rows) == 0:
-        return np.linalg.norm(new) > TOL
-    M = np.vstack(rows + [new])
-    return np.linalg.matrix_rank(M, tol=1e-9) == len(rows) + 1
+        return True
+    M = np.array(rows, float)
+    M = M / np.linalg.norm(M, axis=1, keepdims=True)
+    u = new / nn
+    coef, *_ = np.linalg.lstsq(M.T, u, rcond=None)
+    return np.linalg.norm(u - M.T @ coef) > tol
 
 
-def _csa_core(c, A, b, Eq, eq, x, max_stages=10000, tol=1e-9, path=None):
+def _csa_core(c, A, b, Eq, eq, x, max_stages=10000, tol=1e-9, path=None, deadline=None):
     """Steepest ascent of c'x from feasible x over {Ax<=b, Eq x = eq}.
     Returns x, status, stages (moves along the path), drops (constraint releases), W, lam."""
     n = len(c)
@@ -125,10 +162,22 @@ def _csa_core(c, A, b, Eq, eq, x, max_stages=10000, tol=1e-9, path=None):
         if _independent(base + [A[j] for j in W], A[i]):
             W.append(int(i))
     stages = drops = 0
-    blocked_bland = False
+    bland = False            # switch to Bland's rule as soon as a working set repeats
+    seen = set()
+    stalls = 0
     for it in range(max_stages):
+        if deadline is not None and time.perf_counter() > deadline:
+            return x, "time_limit", stages, drops, W, np.zeros(0)
+        key = (tuple(sorted(W)), tuple(np.round(x, 9)))
+        if key in seen:
+            bland = True
+        seen.add(key)
         N = np.array(base + [A[j] for j in W]) if (len(base) + len(W)) else np.zeros((0, n))
-        if N.shape[0]:
+        if N.shape[0] >= n:                       # at a vertex: n independent active rows
+            lam = (np.linalg.solve(N.T, c) if N.shape[0] == n
+                   else np.linalg.lstsq(N.T, c, rcond=None)[0])
+            d = np.zeros(n)
+        elif N.shape[0]:
             lam, *_ = np.linalg.lstsq(N.T, c, rcond=None)
             d = c - N.T @ lam
         else:
@@ -137,8 +186,9 @@ def _csa_core(c, A, b, Eq, eq, x, max_stages=10000, tol=1e-9, path=None):
             # ratio test along the steepest-ascent direction projected on the current face
             Ad = A @ d
             slack = b - A @ x
+            thr = 1e-9 * np.linalg.norm(A, axis=1) * np.linalg.norm(d)
             cand = [(max(slack[i], 0.0) / Ad[i], i) for i in range(len(b))
-                    if i not in W and Ad[i] > 1e-12]
+                    if i not in W and Ad[i] > thr[i]]
             if not cand:
                 return x, "unbounded", stages, drops, W, lam
             t = min(v for v, _ in cand)
@@ -146,29 +196,33 @@ def _csa_core(c, A, b, Eq, eq, x, max_stages=10000, tol=1e-9, path=None):
             stages += 1
             if path is not None:
                 path.append(x.copy())
-            # add the first independent blocking row(s)
-            for v, i in sorted(cand):
-                if v <= t + 1e-12 and _independent(base + [A[j] for j in W], A[i]):
-                    W.append(i); break
+            # add a blocking row: smallest ratio; among ties the lowest row index
+            ties = sorted(i for v, i in cand if v <= t + 1e-12 * (1 + t))
+            added = False
+            for i in ties:
+                if _independent(base + [A[j] for j in W], A[i]):
+                    W.append(i); added = True; break
+            if not added:
+                stalls += 1
             continue
         lam_in = lam[len(base):]
         if len(lam_in) == 0 or lam_in.min() >= -1e-9:
             return x, "optimal", stages, drops, W, lam_in
-        # release a constraint whose multiplier is negative (most negative; Bland if cycling)
+        # release the row with the most negative multiplier (Dantzig); Bland: lowest row index
         neg = [k for k in range(len(lam_in)) if lam_in[k] < -1e-9]
-        if it > 50 * (n + len(b)):
-            blocked_bland = True
-        k = min(neg, key=lambda k: W[k]) if blocked_bland else int(np.argmin(lam_in))
+        k = min(neg, key=lambda k: W[k]) if bland else int(np.argmin(lam_in))
         W.pop(k); drops += 1
     return x, "stage_limit", stages, drops, W, lam
 
 
-def csa_solve(c, G, h, E=None, e=None, U=None, x0=None, expand=10.0, path=None):
+def csa_solve(c, G, h, E=None, e=None, U=None, x0=None, path=None, max_stages=100000, max_seconds=None):
     """Two-stage constrained steepest ascent. Stage I (if needed) reaches the feasible region by
-    steepest ascent on minus the sum of artificial deviations; stage II climbs c'x."""
+    steepest ascent on minus the sum of artificial deviations; stage II climbs c'x.
+    No artificial factor ranges are added (U=None): the LP is declared unbounded exactly when the
+    ratio test finds no blocking row along an improving direction. U may still be given as
+    genuine practical factor ranges."""
     c = np.asarray(c, float); n = len(c)
-    if U is None:
-        U = default_ranges(G, h, E, e, n)
+    deadline = None if max_seconds is None else time.perf_counter() + max_seconds
     G2 = None if G is None else np.atleast_2d(np.asarray(G, float))
     A, b, tags = build_region(G2, h, n, U)
     Eq = np.zeros((0, n)) if E is None else np.atleast_2d(np.asarray(E, float))
@@ -195,22 +249,19 @@ def csa_solve(c, G, h, E=None, e=None, U=None, x0=None, expand=10.0, path=None):
             E1[k, n + p + k] = sgn[k]
         c1 = np.zeros(N1); c1[n:] = -1.0
         y0 = np.concatenate([x0, viol[need], np.abs(eq - Eq @ x0)])
-        y, s1, st1, d1, _, _ = _csa_core(c1, A1, b1, E1, eq, y0)
+        y, s1, st1, d1, _, _ = _csa_core(c1, A1, b1, E1, eq, y0, max_stages=max_stages, deadline=deadline)
+        if s1 == "time_limit":
+            return dict(status="time_limit", stages1=st1)
         if c1 @ y < -1e-7:
             return dict(status="infeasible", stages1=st1)
         x0 = y[:n]
     if path is not None:
         path.append(np.array(x0, float).copy())
-    x, status, st2, drops, W, lam = _csa_core(c, A, b, Eq, eq, x0, path=path)
+    x, status, st2, drops, W, lam = _csa_core(c, A, b, Eq, eq, x0, path=path, max_stages=max_stages, deadline=deadline)
     out = dict(status=status, x=x, z=float(c @ x), stages1=st1, stages2=st2, drops=drops)
     # alternative optima: an active inequality with zero multiplier at a nondegenerate optimum
     out["alt_optima"] = bool(status == "optimal" and len(lam) and np.any(np.abs(lam) < 1e-9))
-    # unboundedness: optimum sits on an artificial factor range -> expand and compare
-    touches = [j for j in range(n) if abs(x[j] - U[j]) < 1e-7]
-    if status == "optimal" and touches:
-        r2 = csa_solve(c, G, h, E, e, U * expand, x0=None, expand=1.0) if expand > 1 else None
-        if r2 is not None and r2["z"] > out["z"] * (1 + 1e-6) + 1e-9:
-            out["status"] = "unbounded"
+    out["W"] = W; out["lam"] = lam; out["A"] = A; out["b"] = b
     return out
 
 
@@ -274,7 +325,15 @@ def simplex_tableau(c, G, h, E=None, e=None, max_iter=100000):
             basis.append(n + i)
     total = ncols + na
 
-    def run(obj, allowed, maxit):
+    path = []
+
+    def point():
+        x = np.zeros(total)
+        for i, bi in enumerate(basis):
+            x[bi] = T[i, -1]
+        return x[:n].copy()
+
+    def run(obj, allowed, maxit, rec=False):
         piv = 0
         bland = False
         seen = set()
@@ -302,6 +361,8 @@ def simplex_tableau(c, G, h, E=None, e=None, max_iter=100000):
                     T[r] -= T[r, j] * T[i]
             basis[i] = j
             piv += 1
+            if rec:
+                path.append(point())
         return "limit", piv
 
     p1 = 0
@@ -310,10 +371,26 @@ def simplex_tableau(c, G, h, E=None, e=None, max_iter=100000):
         s, p1 = run(obj1, list(range(total)), max_iter)
         if T[[i for i in range(len(basis)) if basis[i] in art_cols], -1].sum() > 1e-7:
             return dict(status="infeasible", pivots1=p1, pivots2=0)
+        # drive artificials that stay basic at zero out of the basis (degenerate pivots, not
+        # counted); a row with no other nonzero entry is redundant and is removed
+        r = 0
+        while r < len(basis):
+            if basis[r] in art_cols:
+                nz = [j for j in range(total) if j not in art_cols and abs(T[r, j]) > 1e-9]
+                if nz:
+                    j = nz[0]
+                    T[r] /= T[r, j]
+                    for i2 in range(len(basis)):
+                        if i2 != r:
+                            T[i2] -= T[i2, j] * T[r]
+                    basis[r] = j
+                else:
+                    T = np.delete(T, r, axis=0); basis.pop(r)
+                    continue
+            r += 1
     obj2 = np.zeros(total); obj2[:n] = c
     allowed = [j for j in range(total) if j not in art_cols]
-    s, p2 = run(obj2, allowed, max_iter)
-    x = np.zeros(total)
-    for i, bi in enumerate(basis):
-        x[bi] = T[i, -1]
-    return dict(status=s, x=x[:n], z=float(c @ x[:n]), pivots1=p1, pivots2=p2)
+    path.append(point())
+    s, p2 = run(obj2, allowed, max_iter, rec=True)
+    x = point()
+    return dict(status=s, x=x, z=float(c @ x), pivots1=p1, pivots2=p2, path=path)

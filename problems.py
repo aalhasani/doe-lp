@@ -31,6 +31,23 @@ P = {
 }
 
 
+def _p9():
+    """P9: synthetic 12-product, 5-department production-planning LP (fixed seed 9), used for the
+    n >= 10 noisy study. Hours per unit U(0.1, 1.0); department capacities set so that about half of
+    total demand can be made; demand caps U(100, 300); unit margins U(10, 60)."""
+    rng = np.random.default_rng(9)
+    n, k = 12, 5
+    H = rng.uniform(0.1, 1.0, (k, n)); dem = rng.uniform(100, 300, n)
+    cap = 0.5 * H @ dem
+    c = rng.uniform(10, 60, n)
+    G = np.vstack([H, np.eye(n)]); h = np.concatenate([cap, dem])
+    return dict(c=np.round(c, 2).tolist(), G=np.round(G, 3).tolist(), h=np.round(h, 1).tolist(),
+                sense=1, kind="Synthetic production planning, n=12")
+
+
+P["P9 Production, 12 products (synthetic)"] = _p9()
+
+
 def get(name):
     p = dict(P[name])
     p["c"] = np.array(p["c"], float); p["G"] = np.array(p["G"], float); p["h"] = np.array(p["h"], float)
