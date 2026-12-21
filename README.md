@@ -38,4 +38,4 @@ Changes in v2.0.0 (from v1.0.0): artificial factor ranges removed (exact unbound
 soon as a working set repeats; artificial variables driven out of the basis after phase I; new
 experiments (Netlib, random families B and C, OCBA, misspecified responses, n = 12, certificate).
 
-Author affiliation: Umm Al-Qura University, Makkah, Saudi Arabia. License: MIT.
+Author affiliation: Umm Al-Qura University, Makkah, Saudi Arabia. Archived on Zenodo: v2.1.0, doi:10.5281/zenodo.25473379. License: MIT.
