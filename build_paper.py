@@ -49,7 +49,7 @@ fc = [v for x in e3 if x["kind"] == "curved" for k, v in x["false_cert"].items()
 V["false_curved"] = pct(max(fc))
 lof30 = [x["lof_power"] for x in e3 if x["kind"] == "curved" and abs(x["gamma"] - 0.30) < 1e-9]
 V["lof_lo"], V["lof_hi"] = f"{100 * min(lof30):.0f}", f"{100 * max(lof30):.0f}"
-V["zenodo_doi"] = os.environ.get("ZENODO_DOI", "10.5281/zenodo.XXXXXXXX")
+V["zenodo_doi"] = os.environ.get("ZENODO_DOI", "10.5281/zenodo.25473379")
 p6 = [r for r in e1 if r["name"].startswith("P6")][0]
 V["p6ray"] = "$\\mathbf{d}=(" + ", ".join(f"{v:g}" for v in p6["evd_ray"]) + ")$"
 
@@ -327,7 +327,7 @@ for k, rn in enumerate(s1["basis_rows"]):
     nb = s1["neighbours"][k]
     rows.append(f"{rowname.get(rn, rn)} & $({', '.join(f'{v:g}' for v in np.round(nb, 1))})$ & ${s1['gain'][k]:,.0f}\\pm{s1['gain_se'][k]:,.0f}$ & {s1['lam_t'][k]:.2f} & ${s1['true_gain'][k]:+,.0f}$\\\\".replace(",", "{,}").replace("{,} ", ", "))
 V["TAB_CERT"] = r"""\begin{table}[!t]
-\caption{Certificate at the Fitted Plan $(800, 750, 600, 113.6)$ of the P8 Study: One Row per Edge. The Plan Is Certified Only if Every $t$-Ratio Exceeds $t_{0.9875,35}=""" + f"{s1['tq']:.2f}" + r"""$}
+\caption{Certificate at the Fitted Plan $(800, 750, 600, 113.6)$ of the P8 Study: One Row per Edge. The Plan Is Certified Only if Every $t$-Ratio Exceeds $t_{0.95,""" + f"{s1['dfe']}" + r"""}=""" + f"{s1['tq']:.2f}" + r"""$}
 \label{tab:cert}
 \centering
 \footnotesize
