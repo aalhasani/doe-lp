@@ -120,14 +120,17 @@ def lack_of_fit(X, y, p):
     return float(1 - stats.f.cdf(F, dflof, dfpe))
 
 
-def certificate(reg, x, chat, Cc, df, alpha=0.05):
+def certificate(reg, x, chat, Cc, df, alpha=0.05, bonferroni=False):
     """Statistical KKT certificate at vertex x for the fitted objective chat with covariance Cc.
     Multipliers lambda = N^{-T} chat (lambda_k > 0 means releasing row k lowers the response).
-    Certified when every one-sided Bonferroni lower bound lambda_k - t * se_k is positive.
+    Certified when every one-sided lower bound lambda_k - t * se_k is positive. Certification
+    rejects H0: "some lambda_k <= 0" (a union of nulls) only if every component test rejects, so it
+    is an intersection-union test of size alpha with t = t_{1-alpha} (Berger 1982); bonferroni=True
+    uses the conservative t_{1-alpha/n} of the earlier version.
     Returns (certified, tstats, basis, Ninv); for a degenerate vertex the basis with the largest
     smallest t-statistic is used."""
     best = None
-    tq = stats.t.ppf(1 - alpha / reg.n, max(df, 1))
+    tq = stats.t.ppf(1 - (alpha / reg.n if bonferroni else alpha), max(df, 1))
     for S, Ninv in reg.bases(x):
         lam = Ninv.T @ chat
         V = Ninv.T @ Cc @ Ninv

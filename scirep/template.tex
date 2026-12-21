@@ -1,0 +1,325 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{bm}
+\usepackage{url}
+\usepackage{setspace}
+\usepackage[running]{lineno}
+\usepackage[labelfont=bf,labelsep=period,font=small]{caption}
+\usepackage{xr}
+\usepackage{adjustbox}
+\usepackage{array}
+\externaldocument[SI-]{supplementary}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newenvironment{proof}[1][Proof]{\noindent\emph{#1.}\ }{\hfill$\square$\par}
+\renewcommand{\figurename}{Figure}
+\makeatletter
+\renewcommand\@biblabel[1]{#1.}
+\makeatother
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+\begin{center}
+{\Large\bfseries Design of experiments as a lens on linear programming: vertex designs, steepest ascent and certified decisions under noisy objectives\par}
+\vspace{12pt}
+{\large Ahmed Salem Alhasani$^{1,*}$\par}
+\vspace{6pt}
+{\small $^{1}$Department of Mechanical and Industrial Engineering, College of Engineering and Computing at Al-Qunfudhah, Umm Al-Qura University, Makkah, Saudi Arabia\par
+$^{*}$email: ashasani@uqu.edu.sa\par}
+\end{center}
+
+\begin{abstract}
+\noindent Many engineering decisions are linear programs, yet their owners often know design of experiments (DOE) better than the simplex method. We use DOE as a lens on linear programming in two settings. When all coefficients are known, an extreme-vertices design with an exact ray test enumerates the basic feasible solutions, and constrained steepest ascent is Rosen's gradient projection; we prove that, started at a nondegenerate vertex, it follows the simplex path with Dantzig's rule, and both routes matched the HiGHS solver on «n_rand» random problems. DOE adds value when the objective coefficients must be learned from noisy runs while the constraints are known. For this setting we propose a statistical Karush--Kuhn--Tucker certificate, an intersection--union test on one-sided confidence bounds for the multipliers of the chosen vertex, and a sequential design that spends runs on the least-certain edge. In simulations with up to 12 variables, fitting a first-order model cut the mean optimality loss by «ratio_lo» to «ratio_hi» times relative to picking the best observed vertex, and the certificate accepted a wrong plan in at most «false_lin»\% of replications when the model was correct. Under strong curvature, which the lack-of-fit test often missed, this advantage can vanish.
+\end{abstract}
+
+\noindent\textbf{Keywords:} design of experiments, linear programming, gradient projection, response surface methodology, optimality certificate, stochastic optimization
+
+\linenumbers
+\onehalfspacing
+
+\section*{Introduction}
+Linear programming (LP) is the workhorse of production planning, blending, scheduling and resource allocation, and simplex and interior-point codes solve problems with millions of variables \cite{dantzig1963,bertsimas1997,huangfu2018,gondzio2012}. Yet in many engineering departments the people who own the decision are quality and process engineers. Their daily toolkit is design of experiments (DOE) and response surface methodology (RSM) \cite{box1951,myers2016,montgomery2020}, not tableau pivoting.
+
+The two toolkits look at the same problem from different sides. An LP maximizes a linear function over a polytope. In DOE language, the decision variables are factors, the objective is a first-order response surface, and the constraints define a constrained experimental region. DOE has designs for such regions, the extreme-vertices design (EVD) \cite{mclean1966,snee1974}, and RSM has a search rule, the path of steepest ascent \cite{box1951}. This paper uses that correspondence in two ways, and keeps them apart because they answer different questions.
+
+When every coefficient is known, the problem is an ordinary LP and DOE brings no new algorithm. The EVD is the enumeration of basic feasible solutions found in LP textbooks \cite{taha2017}, and constrained steepest ascent (CSA) is Rosen's gradient projection \cite{rosen1960}, the active-set view of the simplex method \cite{bestritter1985,nocedal2006}. We restate these known results in DOE terms, with a full proof of the correspondence and its assumptions, because they give DOE users a direct and correct route into LP.
+
+In practice, unit profits, yields or costs are often not known; they are learned from trial runs or simulations, each observed with error, while the resource constraints are known from capacities and recipes \cite{ryzhov2012,powell2012,kleijnen2015}. The mean response is still linear and the region is still the same polytope, so the decision problem is still an LP; what changes is that its objective must be estimated, and that the plan chosen from the estimate may be wrong. This is where the DOE view adds something the simplex method does not have: it decides which runs to make, pools them through a model, checks the model, and states how sure one can be of the resulting plan. If the mean response is curved, the problem is no longer an LP and its optimum may leave the vertices; the lack-of-fit test is the DOE check for that case.
+
+This paper makes three contributions:
+\begin{enumerate}
+\item A DOE reading of LP for practitioners: the EVD with an exact feasibility, unboundedness and optimal-face analysis, and CSA with a full proof (Proposition~\ref{prop:simplex}) that, from a nondegenerate vertex, it visits the vertices of the tableau simplex method with Dantzig's rule. These are presented as known results restated for DOE users, and are checked on «n_rand» random LPs and «n_netlib» Netlib instances.
+\item A statistical Karush--Kuhn--Tucker (KKT) certificate for LPs whose objective is estimated from designed runs: one-sided confidence bounds on the multipliers of the chosen vertex, combined as an intersection--union test. It tells the experimenter whether the plan can be trusted and, if not, which edge of the polytope is in doubt. A sequential design (S4) spends runs along that edge.
+\item An evaluation of the noisy setting against pick-the-winner and optimal computing budget allocation (OCBA) \cite{chen2000}, under well-specified, curved and heteroscedastic responses, with problems of up to 12 variables, Monte Carlo intervals and a decision-relevant noise scale.
+\end{enumerate}
+
+The simplex method moves between adjacent vertices of the feasible polytope, improving the objective at each pivot \cite{dantzig1963,bertsimas1997}. Its worst case is exponential \cite{klee1972}, but its smoothed complexity is polynomial \cite{spielman2004}, and dual revised simplex codes such as HiGHS are fast on large sparse problems \cite{huangfu2018}. Interior-point methods (IPMs) take the opposite route through the interior \cite{karmarkar1984,wright1997,gondzio2012}. A primal--dual path-following IPM replaces the nonnegativity constraints by a logarithmic barrier with weight $\mu>0$. For an LP in standard form, $\min \mathbf{c}^{\top}\mathbf{x}$ s.t. $\mathbf{A}\mathbf{x}=\mathbf{b}$, $\mathbf{x}\ge\mathbf{0}$, the barrier optimality conditions are the perturbed KKT system $\mathbf{A}\mathbf{x}=\mathbf{b}$, $\mathbf{A}^{\top}\mathbf{y}+\mathbf{s}=\mathbf{c}$, $x_j s_j=\mu$ for all $j$, with $\mathbf{x},\mathbf{s}>\mathbf{0}$. Its solutions for $\mu>0$ form the central path, which stays strictly feasible and converges to an optimal solution as $\mu\to0$. Each iteration takes one damped Newton step on this system and then reduces $\mu$; a short-step variant needs $O(\sqrt{n}\log(1/\epsilon))$ iterations \cite{wright1997}. The same barrier framework extends to nonlinear programming: the subproblem becomes a nonlinear barrier problem, the Newton system contains the Hessian of the Lagrangian, and globalization devices are needed because the problem may be nonconvex; IPOPT, for example, uses a filter line search for this purpose \cite{wachter2006,nocedal2006}. First-order methods such as PDLP now solve very large LPs with matrix--vector products only \cite{applegate2021}, and their GPU implementations and Halpern-type variants have made them competitive with commercial solvers on large instances \cite{lu2025,chen2026}. All of this work assumes that the coefficients are known.
+
+Box and Wilson introduced the sequential strategy of fitting a first-order model and moving along the path of steepest ascent \cite{box1951}. Textbooks treat steepest ascent with a single linear constraint and the precision of the estimated path \cite{myers2016,delcastillo2007}. Angün \emph{et al.} generalized RSM to stochastic output constraints with a search direction borrowed from interior-point affine scaling \cite{angun2009}, which is the interior counterpart of the boundary-following path studied here. The ``sequential simplex'' of Spendley, Hext and Himsworth \cite{spendley1962} and its variant by Nelder and Mead \cite{nelder1965} share only the name with Dantzig's method; to avoid confusion we write ``tableau simplex'' for the LP method throughout.
+
+When factors must satisfy linear constraints, the natural candidate points are the vertices of the region. McLean and Anderson's extreme-vertices design enumerates them for mixture experiments \cite{mclean1966}, and Snee and Marquardt proposed selecting subsets when the vertex count is large \cite{snee1974}. Subsets are usually chosen by the D-optimality criterion \cite{kiefer1960} with exchange algorithms \cite{fedorov1972,cook1980,atkinson2007}. Vertex enumeration in general is a hard problem studied in computational geometry \cite{avis1992}.
+
+Rosen's gradient projection method projects the gradient onto the active constraints, steps to the next constraint with a ratio test, and drops constraints by the sign of their multipliers \cite{rosen1960}. On an LP it reduces to an active-set form of the simplex method, a view developed by Best and Ritter \cite{bestritter1985} and in modern texts \cite{nocedal2006}. Our CSA is this method written in RSM terms; Proposition~\ref{prop:simplex} restates the link with a full proof.
+
+Choosing among a finite set of alternatives whose means must be estimated is the ranking-and-selection problem. OCBA allocates a sampling budget to maximize the probability of correct selection \cite{chen2000}, and the knowledge-gradient policy does so in a Bayesian way, including correlated beliefs \cite{frazier2009,powell2012}; recent procedures scale selection to very many alternatives with parallel computing, under both fixed-precision and fixed-budget formulations \cite{zhong2022,hong2022}. Ryzhov and Powell studied information collection when the objective coefficients of an LP are uncertain \cite{ryzhov2012}. The predict-then-optimize literature fits models and then optimizes, and argues that decision quality, not prediction error, is the right target \cite{elmachtoub2022,bertsimas2020}. Decision-focused learning trains the predictive model end to end through the optimization layer \cite{mandi2024}, and contextual optimization unifies these approaches for decisions that depend on covariates \cite{sadana2025}. For linear objectives in particular, the plain estimate-then-optimize approach enjoys fast regret rates because realistic instances are not arbitrarily close to dual degeneracy \cite{hu2022}, which supports fitting a model and then optimizing, as done here; robust optimization protects the decision against coefficient errors \cite{bental2000}. Kleijnen surveys designed experiments for simulation optimization \cite{kleijnen2015}. The present paper takes the classical DOE route, a design for the known region, a least-squares model checked by lack of fit, and adds a decision-level check, the certificate proposed here.
+
+The Results first restate the deterministic routes in DOE terms and introduce the certificate, then report the experiments; proofs, numerical settings and the design of every experiment are given in the Methods.
+
+\section*{Results}
+\subsection*{A design-of-experiments reading of a linear program}
+All problems are written as a maximization; a minimization is handled by negating the objective. With $n$ decision variables (factors) $\mathbf{x}$, the LP is
+\begin{equation}
+\max_{\mathbf{x}} \; z=\mathbf{c}^{\top}\mathbf{x} \quad \text{s.t.} \quad \mathbf{G}\mathbf{x}\le\mathbf{h},\;\; \mathbf{E}\mathbf{x}=\mathbf{e},\;\; \mathbf{x}\ge\mathbf{0}.
+\label{eq:lp}
+\end{equation}
+The response is the first-order model $z=\mathbf{c}^{\top}\mathbf{x}$ (plus a constant, if any) and the constraints define the experimental region $R$. Stacking the inequalities and the nonnegativity rows gives $\mathbf{A}\mathbf{x}\le\mathbf{b}$ with $p$ rows, plus $q$ equality rows. Both routes below solve (\ref{eq:lp}) itself: no artificial factor ranges are added. An artificial bound on each factor, a common shortcut, is not valid in general; unboundedness is instead detected by the exact ray test of Route 1. Genuine factor ranges known to the experimenter may of course be included as rows of $\mathbf{G}$.
+
+\emph{Route 1: extreme-vertices design (EVD).}
+A vertex of $R$ is a feasible point at which $n$ linearly independent constraints hold with equality, $q$ of them the equalities. The EVD enumerates every subset $S$ of $n-q$ inequality rows, solves
+\begin{equation}
+\begin{bmatrix}\mathbf{E}\\ \mathbf{A}_S\end{bmatrix}\mathbf{x}=\begin{bmatrix}\mathbf{e}\\ \mathbf{b}_S\end{bmatrix},
+\label{eq:vertex}
+\end{equation}
+and keeps the solution if it is feasible and new; this is the enumeration of basic feasible solutions \cite{bertsimas1997,taha2017}. It then proceeds in the order recommended in optimization theory: feasibility first, then optimality, then alternative optima \cite{chinneck2008,bertsekas1999}.
+\begin{enumerate}
+\item \emph{Feasibility.} Because $\mathbf{x}\ge\mathbf{0}$, the region contains no line, so it is empty if and only if it has no vertex \cite[Th.~2.6]{bertsimas1997}. The enumeration is therefore an exact, if expensive, feasibility test. In practice a feasible point is found far more cheaply by a phase-I or stage-I method \cite{chinneck2008}, which CSA uses (see the Methods).
+\item \emph{Optimality and unboundedness.} By the Minkowski--Weyl theorem, $R=\operatorname{conv}(V)+\operatorname{cone}(D)$, where $V$ is the set of vertices and $D$ the set of extreme rays of the recession cone $K=\{\mathbf{d}:\mathbf{G}\mathbf{d}\le\mathbf{0},\ \mathbf{E}\mathbf{d}=\mathbf{0},\ \mathbf{d}\ge\mathbf{0}\}$ \cite{bertsimas1997}. Since $\mathbf{d}\ge\mathbf{0}$, the rays normalized by $\mathbf{1}^{\top}\mathbf{d}=1$ are the vertices of a second polytope and are enumerated in the same way. The LP is unbounded if and only if some ray has $\mathbf{c}^{\top}\mathbf{d}>0$; otherwise the best vertex is a global optimum.
+\item \emph{Alternative optima.} Let $V^{*}$ be the vertices tied at the best response and $D^{0}$ the rays with $\mathbf{c}^{\top}\mathbf{d}=0$. The set of optimal solutions is the face $F=\operatorname{conv}(V^{*})+\operatorname{cone}(D^{0})$. Every point of $F$ is a global optimum; when $F$ has more than one point the optima are not isolated. The EVD reports $V^{*}$ and $D^{0}$, which describe the whole optimal face, not one arbitrary corner.
+\end{enumerate}
+
+\emph{Route 2: constrained steepest ascent (CSA).}
+CSA follows the Box--Wilson path of steepest ascent \cite{box1951} and bends it at the constraints, as in Rosen's gradient projection \cite{rosen1960}. Let $W$ be a working set of linearly independent active inequality rows, $\mathbf{N}$ the matrix of the equality rows and the rows in $W$, and $\boldsymbol{\lambda}$ the least-squares multipliers:
+\begin{equation}
+\boldsymbol{\lambda}=\arg\min_{\boldsymbol{\lambda}}\left\lVert\mathbf{N}^{\top}\boldsymbol{\lambda}-\mathbf{c}\right\rVert_2,\qquad \mathbf{d}=\mathbf{c}-\mathbf{N}^{\top}\boldsymbol{\lambda}.
+\label{eq:proj}
+\end{equation}
+The vector $\mathbf{d}$ is the orthogonal projection of the steepest-ascent direction onto the current face. When $\mathbf{N}$ has $n$ rows, $\mathbf{d}=\mathbf{0}$ and $\boldsymbol{\lambda}=\mathbf{N}^{-\top}\mathbf{c}$ exactly. Each stage does one of three things:
+\begin{enumerate}
+\item \emph{Move.} If $\mathbf{d}\neq\mathbf{0}$, step along $\mathbf{d}$ with the ratio test
+\begin{equation}
+t=\min_{i\notin W,\;\mathbf{a}_i^{\top}\mathbf{d}>0}\frac{b_i-\mathbf{a}_i^{\top}\mathbf{x}}{\mathbf{a}_i^{\top}\mathbf{d}},
+\label{eq:ratio}
+\end{equation}
+move to $\mathbf{x}+t\mathbf{d}$, and add the blocking row to $W$ (the lowest index among ties). If no row blocks, the response rises without limit along $\mathbf{d}$ and the LP is unbounded; this test is exact.
+\item \emph{Release.} If $\mathbf{d}=\mathbf{0}$ and some inequality multiplier is negative, the response can still rise by leaving that constraint. Drop the row with the most negative multiplier.
+\item \emph{Stop.} If $\mathbf{d}=\mathbf{0}$ and all inequality multipliers are nonnegative, $\mathbf{x}$ and $\boldsymbol{\lambda}$ satisfy the KKT conditions of (\ref{eq:lp}). In general nonlinear optimization, KKT conditions identify only stationary points, which may be local optima or saddle points. An LP, however, is a convex problem, and for a convex problem with linear constraints the KKT conditions are necessary and sufficient for global optimality \cite{bertsekas1999,polak1997,boyd2004}. Hence $\mathbf{x}$ is a global optimum of (\ref{eq:lp}). A zero multiplier on an active row at a nondegenerate optimum signals alternative optima.
+\end{enumerate}
+If a working set repeats, which can happen only at a degenerate vertex, CSA switches to Bland's rule \cite{bland1977}: it releases the lowest-indexed row with a negative multiplier and adds the lowest-indexed blocking row. With known coefficients CSA needs no experimental runs at all; it is an algorithm. In RSM practice each move would be checked by a confirmation run, but in the noisy-objective setting studied below, CSA is only used to optimize a fitted model, and any LP solver returns the same plan.
+
+\emph{Relation to the simplex method.}
+The following result is the linear case of Rosen's analysis \cite{rosen1960} and the active-set view of the simplex method \cite{bestritter1985,nocedal2006}. We state it in full because the conditions matter.
+
+\begin{proposition}
+\label{prop:simplex}
+Consider (\ref{eq:lp}) with $q=0$, rows of $\mathbf{A}$ taken as written (the slack of row $i$ has coefficient $1$, and the nonnegativity row of $x_j$ is $-x_j\le0$). Suppose that
+(A1) CSA starts at a vertex $\mathbf{x}^0$ with $W$ equal to its $n$ active rows;
+(A2) every vertex visited by either method is nondegenerate;
+(A3) at each stage the most negative multiplier is unique.
+Then CSA with the most-negative-multiplier release rule and the tableau simplex method with Dantzig's largest-reduced-cost rule, started from the basis of $\mathbf{x}^0$, visit the same sequence of vertices, and CSA uses exactly one release and one move per simplex pivot.
+\end{proposition}
+
+\begin{lemma}
+\label{lem:rc}
+Let $\mathbf{x}$ be a nondegenerate vertex with active rows $\mathbf{N}$ (square and nonsingular) and $\boldsymbol{\lambda}=\mathbf{N}^{-\top}\mathbf{c}$. For the active row $k$, let $\mathbf{u}_k=-\mathbf{N}^{-1}\mathbf{e}_k$, so that $\mathbf{a}_k^{\top}\mathbf{u}_k=-1$ and $\mathbf{a}_j^{\top}\mathbf{u}_k=0$ for the other active rows. Then $\mathbf{u}_k$ is the direction in which the nonbasic variable of row $k$ (its slack, or $x_j$ for the row $-x_j\le 0$) increases by one unit with the other nonbasic variables fixed at zero, and its reduced cost is $\bar c_k=\mathbf{c}^{\top}\mathbf{u}_k=-\lambda_k$.
+\end{lemma}
+Proofs of Lemma~\ref{lem:rc} and Proposition~\ref{prop:simplex} are given in the Methods.
+
+The assumptions are not technicalities. Dantzig's rule depends on how the rows are scaled; multiplying a row by $\alpha>0$ divides its multiplier by $\alpha$ and can change the entering choice. CSA uses the rows as written in (\ref{eq:lp}), which is the scaling of the tableau. If the factors were first coded to $[-1,1]$, as is customary in RSM, both the multipliers and the reduced costs would change and the two paths would in general differ from the uncoded tableau path. Proposition~\ref{prop:simplex} also does not cover stage I, which solves a different auxiliary problem than phase I, nor degenerate vertices, where Bland's rule is used and the tie-breaking of the two methods need not agree. The random-LP experiments report how often the paths still coincide in those cases. The geometry of the CSA path, and how it differs from the central path of an interior-point method, is described in the Methods and drawn in Fig.~\ref{fig:reddy}.
+
+\subsection*{Unknown objective coefficients}
+\label{sec:unknown}
+Now suppose the constraints are known but $\mathbf{c}$ is not. A run at plan $\mathbf{x}$ returns
+\begin{equation}
+y=f(\mathbf{x})+\varepsilon,\qquad f(\mathbf{x})=\beta_0+\mathbf{c}^{\top}\mathbf{x},\qquad E(\varepsilon)=0,
+\label{eq:model}
+\end{equation}
+and the goal is the plan that maximizes the mean response $f$ over $R$. Two points must be kept distinct. First, the noise enters the \emph{estimation} of $\mathbf{c}$, not the decision problem: as long as $f$ is linear, $\max_{\mathbf{x}\in R}f(\mathbf{x})$ is a deterministic LP with an optimum at a vertex, and the only question is how well it can be solved from data. Second, if $f$ is curved, the decision problem is a nonlinear program whose optimum may lie on an edge, a face or in the interior of $R$. The lack-of-fit test, which compares the residual variation with pure error from replicated runs, is the DOE check that tells the experimenter which of the two situations the data support \cite{myers2016,montgomery2020}. The simulations below test both.
+
+The experimenter has a budget of $B$ runs. Six strategies are compared at the same $B$:
+\begin{itemize}
+\item \emph{S1 Pick-the-winner.} Spread the $B$ runs evenly over every extreme vertex and the centroid, and choose the vertex with the highest mean response. The centroid is the average of the extreme vertices, as in the mixture literature \cite{snee1974}; it is inside $R$ by convexity.
+\item \emph{OC OCBA.} Run every vertex twice, then add runs in ten batches allocated by the OCBA rule \cite{chen2000}, and choose the vertex with the highest mean. With fewer than $2|V|+2$ runs, OCBA reduces to S1.
+\item \emph{S2 EVD + model.} Use the S1 runs, fit the first-order model by ordinary least squares, and choose the LP optimum of the fitted model.
+\item \emph{S2+ Adaptive order.} As S2, but if the lack-of-fit test rejects at the 5\% level, fit a model with pure quadratic terms and maximize it over $R$.
+\item \emph{S3 D-optimal subset.} Choose $n+2$ points from the vertices and centroid by a Fedorov-type exchange that maximizes $|\mathbf{X}^{\top}\mathbf{X}|$ \cite{fedorov1972,cook1980}, spread the budget evenly over them, fit and optimize as in S2. With $n+2$ distinct points and $n+1$ coefficients, S3 leaves one degree of freedom for lack of fit, so its lack-of-fit test has little power.
+\item \emph{S4 Certified sequential (proposed).} Spend $\lceil B/2\rceil$ runs on the S3 design. Then, repeatedly, fit the model, compute the certificate defined below at the LP optimum $\hat{\mathbf{x}}$ of the fit, and make two runs: one at $\hat{\mathbf{x}}$ and one at the adjacent vertex along the least-certain edge. Stop when the budget is used; the plan is the last $\hat{\mathbf{x}}$.
+\end{itemize}
+S1 and OCBA judge each vertex on its own runs. S2, S3 and S4 pool all runs into $n+1$ coefficients, which is efficient when the model is right and biased when it is not; the experiments measure both sides of this trade-off.
+
+\subsection*{A statistical KKT certificate}
+\label{sec:cert}
+Let $\hat{\mathbf{x}}$ be the LP optimum of the fitted model, $\mathbf{N}$ the matrix of its $n$ active rows (a basis) and $\hat{\mathbf{c}}$ the estimated coefficients with covariance $\hat{\boldsymbol{\Sigma}}$ (classical, or the heteroscedasticity-consistent HC3 form \cite{long2000}). The estimated multipliers and their covariance are
+\begin{equation}
+\hat{\boldsymbol{\lambda}}=\mathbf{N}^{-\top}\hat{\mathbf{c}},\qquad \operatorname{Cov}(\hat{\boldsymbol{\lambda}})=\mathbf{N}^{-\top}\hat{\boldsymbol{\Sigma}}\,\mathbf{N}^{-1}.
+\label{eq:lam}
+\end{equation}
+By Lemma~\ref{lem:rc}, $\hat\lambda_k$ estimates minus the reduced cost of the edge that leaves row $k$. The plan is \emph{certified} at level $\alpha$ when
+\begin{equation}
+\hat\lambda_k - t_{1-\alpha,\,\nu}\,\operatorname{se}(\hat\lambda_k) > 0 \quad\text{for all } k=1,\dots,n,
+\label{eq:cert}
+\end{equation}
+where $\nu$ is the residual degrees of freedom. Certification asserts that \emph{every} multiplier is positive, so its null hypothesis, that some $\lambda_k\le0$, is a union of $n$ simple nulls and the rule (\ref{eq:cert}) is an intersection--union test \cite{berger1982}: each component is tested at level $\alpha$, and no multiplicity adjustment such as Bonferroni's is needed. In words: at level $\alpha$, no edge leaving $\hat{\mathbf{x}}$ improves the mean response, so the KKT conditions hold, and by convexity $\hat{\mathbf{x}}$ is a global optimum. If (\ref{eq:cert}) fails, the edge with the smallest $t$-ratio $\hat\lambda_k/\operatorname{se}(\hat\lambda_k)$ is the one in doubt; its adjacent vertex, found by the ratio test along $\mathbf{u}_k$, is where S4 places its next run. At a degenerate vertex several bases exist, and the certificate uses the basis with the largest smallest $t$-ratio.
+
+\begin{proposition}
+\label{prop:cert}
+Fix a vertex $\mathbf{v}$ and a basis $\mathbf{N}$ at $\mathbf{v}$, and let $\hat{\mathbf{c}}$ be the least-squares estimate under (\ref{eq:model}) with independent $N(0,\sigma^2)$ errors and a design that does not depend on the responses. If $\mathbf{v}$ is not optimal for the true $\mathbf{c}$, the probability that (\ref{eq:cert}) holds at $\mathbf{v}$ is at most $\alpha$.
+\end{proposition}
+The proof is given in the Methods.
+The guarantee is for a vertex fixed in advance. In use, $\hat{\mathbf{x}}$ is chosen from the same data, S4 tests repeatedly, and the basis at a degenerate vertex is chosen to favor certification; none of these is covered by Proposition~\ref{prop:cert}. We therefore report the false-certification rate, the share of replications in which the final plan was certified but was not optimal, as an empirical property.
+
+\subsection*{Deterministic test problems}
+Both routes reached the reference optimum on all eight Taha problems and classified the special cases correctly (Table~\ref{tab:e1}). With the exact ray test, EVD flags P6 as unbounded by the ray «p6ray», and CSA flags it in the second stage by a ratio test with no blocking row, the same step at which the tableau simplex stops. In P5, EVD lists both optimal vertices, so the optimal face is the segment between them, and CSA flags a zero multiplier. In every phase II, CSA and the tableau simplex visited the same vertices, including the degenerate vertices of P4 and P7. Fig.~\ref{fig:reddy} shows P1: the EVD has six design points, and vertex-started CSA climbs $(0,0)\rightarrow(4,0)\rightarrow(3,1.5)$, the same two pivots as the tableau.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\textwidth]{fig1_reddy.pdf}
+\caption{Reddy Mikks problem (P1) in DOE terms. The shaded polygon is the constrained experimental region; diamonds are the six extreme-vertices design points and the star is the centroid run. Dashed lines are contours of $z=5x_1+4x_2$. The blue path is CSA from the vertex $(0,0)$, which visits the same vertices as the tableau simplex; the orange path is CSA from the interior point $(0.5,0.5)$, which bends at each boundary it meets. The dotted purple curve is the primal log-barrier central path of an interior-point method, which stays strictly inside the region and reaches the optimum only as $\mu\to0$.}
+\label{fig:reddy}
+\end{figure}
+
+«NETLIB_TEXT»
+
+\subsection*{Random linear programs}
+\label{sec:scaling}
+«E2_TEXT»
+
+«TAB_E2»
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig2_scaling.pdf}
+\caption{Random LPs, $m=n$, 20 LPs per size. (a) Family A: mean tableau simplex pivots (circles), CSA stages from a vertex (crosses; identical to the pivots in every instance, so the two markers overlap) and CSA stages from an interior point. (b) Family B: total steps including stage I and phase I. (c) Cost of the exhaustive extreme-vertices design for family A: candidate systems $\binom{2n}{n}$, feasible vertices run where enumeration was feasible, and tableau simplex pivots plus one, on a log scale.}
+\label{fig:scaling}
+\end{figure}
+
+\subsection*{Unknown, noisy objective coefficients}
+\label{sec:noisy}
+«E3A_TEXT»
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig3_noise.pdf}
+\caption{Mean optimality loss (\ref{eq:loss}) with 95\% Monte Carlo half-widths when the objective coefficients are unknown. First three panels: well-specified responses, two runs per vertex and centroid, 2,000 replications per point. Right panel: P9 ($n=12$) with sampled vertices, 500 replications per point. Markers are slightly offset horizontally so that overlapping series remain visible.}
+\label{fig:noise}
+\end{figure}
+
+«TAB_E3A»
+
+«E3B_TEXT»
+
+«TAB_E3B»
+
+«E3C_TEXT»
+
+\subsection*{Worked example: production planning with unknown margins}
+«E4_TEXT»
+
+«TAB_CERT»
+
+\section*{Discussion}
+The results support a clear division of labor (Table~\ref{tab:route}). When every coefficient of the LP is known, DOE offers no algorithmic advantage: the efficient DOE route, vertex-started CSA, is the simplex method in RSM language, the exhaustive route, EVD, becomes impractical beyond about six variables, and both are slower than a modern solver. Their value in that setting is explanatory. When the objective must be learned from runs, DOE is the right tool, because it decides which runs to make, pools them, checks the model, and, with the certificate, states whether the resulting plan can be trusted.
+
+«TAB_ROUTE»
+
+For engineering students and practitioners who already know factorial designs and steepest ascent, Proposition~\ref{prop:simplex} gives a direct path to LP: a pivot is a release-and-move step on the path of steepest ascent, a reduced cost is a negative multiplier, and optimality is a zero projected gradient with nonnegative multipliers, which for an LP certifies a global optimum. The certificate then carries the same KKT reading into the noisy setting, where it becomes a statistical statement. Fig.~\ref{fig:reddy} can be drawn by hand for any two-variable LP.
+
+Pooling runs through a first-order model is what makes S2, S3 and S4 efficient, and it is also their weakness. Under mild curvature they kept their advantage; under strong curvature the optimum moved off the vertices, the first-order fit pointed to the wrong vertex, and pick-the-winner, which assumes no model, did better on P1. The lack-of-fit test detected strong curvature in only «lof_lo» to «lof_hi»\% of studies at these budgets, so a nonsignificant test is weak evidence of linearity. Where curvature is plausible, the design should include interior points and replicates so that a second-order model can be fitted \cite{myers2016}; S2+ shows that switching to such a model when lack of fit is detected recovers part of the loss.
+
+The boundary path of CSA and the central path of Fig.~\ref{fig:reddy} are two ends of a wider family of trajectories. In continuous time, CSA becomes the gradient-projection flow $\dot{\mathbf{x}}=\mathbf{P}(\mathbf{x})\nabla f(\mathbf{x})$, which projection neural networks realize as recurrent dynamics \cite{xia2002}; barrier-based networks in the line of \cite{kennedy1988} instead keep the trajectory strictly feasible, as the central path does. For convex programs such flows converge to exact optimal solutions, whereas for nonconvex programs only convergence to stationary points can be guaranteed in general. Discretized along a changing active set, both can zigzag, or chatter, between faces; this is the continuous counterpart of the cycling that Bland's rule removes in CSA. When lack of fit leads to a second-order model, the decision problem becomes a quadratic program that is nonconvex if the fitted Hessian is indefinite, and a certificate would then also need second-order conditions on the Hessian reduced to the active constraints. The Maratos effect, in which a nonsmooth penalty function rejects a good Newton step near the solution \cite{maratos1978}, is caused by constraint curvature and therefore cannot occur with the linear constraints considered here, even when the objective is quadratic \cite{nocedal2006}. It becomes relevant once the constraint coefficients are themselves modeled with curvature, where filter methods \cite{fletcher2002}, as used in IPOPT \cite{wachter2006}, avoid it. Extending the certificate to these nonlinear settings is left to future work.
+
+The study has limitations. First, EVD enumeration grows as $\binom{p}{n-q}$; larger problems need vertex sampling, as used for P9, or vertex-enumeration algorithms \cite{avis1992}. Second, the dense CSA implementation is for exposition: it solved «netlib_ok» of «n_netlib» Netlib instances, and production use should rely on a sparse LP solver. Third, the certificate's guarantee holds only for a vertex fixed in advance and an adequate model; the empirical false-certification rates are low when the model is adequate but rose to «false_curved»\% under strong curvature; with $n=12$ the certificate «cert_p9_txt». Fourth, the noise study assumes known constraints and independent errors; uncertain constraint coefficients need chance-constrained or robust formulations \cite{bental2000}. Fifth, OCBA is the only ranking-and-selection baseline; the knowledge-gradient policy with correlated beliefs \cite{frazier2009} can share information across vertices and may narrow the gap to the model-based strategies.
+
+Design of experiments gives a correct and teachable reading of linear programming. For a deterministic LP, an extreme-vertices design with an exact ray test settles feasibility, optimality, unboundedness and the whole optimal face of a small problem, and constrained steepest ascent from a nondegenerate vertex is the simplex method, as Proposition~\ref{prop:simplex} shows in full; these are known results restated for DOE users. The DOE view adds new value when the objective coefficients must be learned from noisy runs. There, fitting a first-order model to designed runs reduced the optimality loss by «ratio_lo» to «ratio_hi» times relative to pick-the-winner at noise levels of 10--20\% of the response range, and OCBA did not close that gap. The proposed statistical KKT certificate turns the fitted model into a decision-level statement: it accepted wrong plans in at most «false_lin»\% of replications when the model was correct, and in at most «false_het»\% with heteroscedastic noise, and in the worked example it flagged the one edge on which the plan was wrong while $R^2$ and the lack-of-fit test raised no concern. The sequential design S4, which spends runs on that edge, gave the lowest loss on the bank-loan problem and on the 12-variable problem, while the D-optimal and full designs were better on the others; no single design was best everywhere. Future work will give the certificate a guarantee that holds after the data-dependent choice of the vertex, extend it to uncertain constraint coefficients, and combine it with second-order models when lack of fit is detected.
+
+\section*{Methods}
+\subsection*{Numerical settings of the two routes}
+Numerical tolerances are part of the method. A candidate system is skipped when its matrix has condition number above $10^{10}$; a point is feasible when every row holds within $10^{-7}(1+|b_i|)$; two points are the same vertex when every coordinate agrees within $10^{-7}(1+|x_j|)$. A degenerate vertex, with more than $n$ active rows, is produced by several systems but is counted once. The cost is the number of candidate systems, $\binom{p}{n-q}$, which grows combinatorially; EVD is a tool for small problems, for teaching, and for building candidate design points when the objective is unknown.
+
+\emph{Starting point.} If the origin or a current operating point is feasible, CSA starts there. Otherwise a stage-I path is run first on an auxiliary problem that adds one artificial deviation per violated row and maximizes minus their sum. This is the DOE analogue of phase I \cite{chinneck2008}: stage I ends at a feasible point when the deviations reach zero, or proves infeasibility if they cannot.
+
+\subsection*{Geometry of the CSA path}
+Fig.~\ref{fig:reddy} shows the CSA paths on a two-variable problem. The path is piecewise linear: on each segment the working set is fixed and the response rises at the constant rate $\lVert\mathbf{d}\rVert$ per unit of arc length (because $\mathbf{c}^{\top}\mathbf{d}=\lVert\mathbf{d}\rVert^2$ for a projection), and the direction changes only when the working set changes, by adding a blocking row (the path bends to follow the boundary) or releasing one (it leaves the boundary). The response along the path is therefore a continuous, nondecreasing, piecewise linear function of arc length; because $\mathbf{d}$ is the projection of $\mathbf{c}$ onto a smaller subspace each time a row is added, the slope can only decrease at such a bend and can increase only after a release. The central path of an IPM behaves differently: it is a smooth curve through the strict interior, with every point strictly feasible, which approaches the optimal face only as $\mu\to0$ and converges to its analytic center \cite{wright1997}. The CSA path reaches the optimum after finitely many steps, but it lies on the boundary from its first block onward; the central path never touches the boundary for $\mu>0$. Figure~\ref{fig:reddy} draws both.
+
+\subsection*{Proofs}
+\label{sec:proofs}
+\emph{Proof of Lemma~\ref{lem:rc}.}
+The nonbasic variable of row $k$ equals $b_k-\mathbf{a}_k^{\top}\mathbf{x}$ (for $-x_j\le0$ this is $x_j$). Along $\mathbf{u}_k$ it grows at rate $-\mathbf{a}_k^{\top}\mathbf{u}_k=1$, while the other active rows stay tight, so the other nonbasic variables stay at zero. The reduced cost is the rate of change of the objective along this direction, $\mathbf{c}^{\top}\mathbf{u}_k=-\boldsymbol{\lambda}^{\top}\mathbf{N}\mathbf{N}^{-1}\mathbf{e}_k=-\lambda_k$.
+
+\begin{proof}[Proof of Proposition~\ref{prop:simplex}]
+We use induction on the stages. At a nondegenerate vertex $\mathbf{x}$ both methods hold the same $n$ active rows (A2), and $\mathbf{d}=\mathbf{0}$. By Lemma~\ref{lem:rc}, the most negative multiplier $\lambda_k$ identifies the nonbasic variable with the largest positive reduced cost, which is Dantzig's entering variable; it is unique by (A3). If no multiplier is negative, no reduced cost is positive and both methods stop at the same vertex. Otherwise CSA releases row $k$. The remaining $n-1$ rows are linearly independent, so their null space is the line spanned by $\mathbf{u}_k$, and (\ref{eq:proj}) gives the orthogonal projection of $\mathbf{c}$ onto that line, $\mathbf{d}=(\mathbf{c}^{\top}\mathbf{u}_k/\lVert\mathbf{u}_k\rVert^2)\,\mathbf{u}_k$. Because $\mathbf{c}^{\top}\mathbf{u}_k=-\lambda_k>0$, $\mathbf{d}$ is a positive multiple of $\mathbf{u}_k$: CSA moves along the edge on which the entering variable increases. The ratio test (\ref{eq:ratio}) along $\mathbf{d}$ selects the same blocking row as the tableau ratio test along $\mathbf{u}_k$, since a positive rescaling of the direction rescales all ratios equally. Under (A2) the blocking row is unique and the step is positive, so both methods reach the same adjacent vertex, where the active rows again coincide. CSA has used one release and one move, the tableau simplex one pivot. If no row blocks, both methods declare the LP unbounded along the same edge.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:cert}]
+If $\mathbf{v}$ is not optimal, the KKT conditions fail for every basis at $\mathbf{v}$, so some $\lambda_k\le0$ for $\mathbf{N}$. $\hat\lambda_k$ is a linear function of $\hat{\mathbf{c}}$, so $(\hat\lambda_k-\lambda_k)/\operatorname{se}(\hat\lambda_k)$ has a $t_\nu$ distribution, and $P(\hat\lambda_k>t_{1-\alpha,\nu}\operatorname{se}(\hat\lambda_k))\le P(\hat\lambda_k-\lambda_k>t_{1-\alpha,\nu}\operatorname{se}(\hat\lambda_k))=\alpha$. Since certification requires this event for the violated $k$ among others, its probability is at most $\alpha$; this is the intersection--union argument of \cite{berger1982}.
+\end{proof}
+
+\subsection*{Designs without full enumeration}
+S1, OCBA, S2 and S3 need a list of candidate vertices. When full enumeration is too expensive, as for $n\ge 10$, we sample vertices by solving the LP with random objective directions $\mathbf{w}\sim N(\mathbf{0},\mathbf{I})$ with HiGHS, keep the first $2(n+1)$ distinct ones, and use their average as the centroid. S4 needs no list beyond its first stage: it works from the current vertex, its $n$ edges and their adjacent vertices, which the ratio test gives directly.
+
+\subsection*{Test instances (E1)}
+Eight LPs were taken from Taha \cite{taha2017}, each chosen to test one behavior; a ninth, P9, is a synthetic 12-product production-planning LP used for the noisy study (Table~\ref{tab:problems}). These are small test instances, not a benchmark; their role is to check every branch of the two routes. The data were re-entered in the form (\ref{eq:lp}); for example, the diet model's protein and fiber requirements become $0.21x_1-0.30x_2\le 0$ and $-0.03x_1+0.01x_2\le 0$. The production model's net profit is $(45,60,30,18)^{\top}\mathbf{x}-37{,}000$, the sum of unit profit and unit shortage penalty less the penalty on total demand. Every optimum was checked against the HiGHS solver \cite{huangfu2018} in SciPy \cite{virtanen2020} and against the values printed in \cite{taha2017}.
+
+\subsection*{Netlib instances (E5)}
+To test the deterministic routes on standard benchmarks, the «n_netlib» smallest instances of the Netlib LP collection \cite{gay1985} (by rows $\times$ columns) were solved by CSA from the origin, by our dense tableau simplex, and by HiGHS. The MPS data were converted to the form (\ref{eq:lp}) by shifting lower bounds, splitting free variables and turning finite upper bounds and ranges into rows. EVD was not attempted: with 32 to 180 variables, enumeration is out of reach.
+
+\subsection*{Random LPs (E2)}
+For $n\in\{2,3,4,5,6,8,10,15,20,30,40,50\}$ and $m\in\{n,2n\}$, 20 feasible, bounded LPs were generated in each of three families (1,440 in total, seed 20261110):
+\begin{itemize}
+\item \emph{A, packing.} $\max\,\mathbf{c}^{\top}\mathbf{x}$, $\mathbf{A}\mathbf{x}\le\mathbf{b}$, $\mathbf{x}\ge\mathbf{0}$, with entries of $\mathbf{A}$ drawn from $U(-0.2,1)$ and every entry below $0.05$, including all negative draws, set to zero, so $\mathbf{A}\ge\mathbf{0}$; at least one positive entry per column; $\mathbf{b},\mathbf{c}\sim U(1,10)$. The origin is a nondegenerate vertex, which is the setting of Proposition~\ref{prop:simplex}.
+\item \emph{B, general.} Sparse $\mathbf{A}$ with $N(0,1)$ entries of both signs, $\max(1,\lfloor n/5\rfloor)$ equality rows, right-hand sides built around a random feasible point, so they have mixed signs, and $\mathbf{c}\sim N(\mathbf{0},\mathbf{I})$. The origin is usually infeasible, so stage I and phase I are needed.
+\item \emph{C, degenerate.} Family A plus $\lfloor n/2\rfloor+1$ rows that are averages of two existing rows, so every vertex at which both parent rows are active is degenerate.
+\end{itemize}
+For each LP we recorded the tableau simplex pivots with Dantzig's rule, the CSA stages from the origin, whether the two methods visited the same vertices in phase II, and, while $\binom{m+n}{n-q}\le 30{,}000$, the EVD vertex count. For family A, CSA was also started from the interior point $\mathbf{x}=s\mathbf{1}$ with $s=0.5\min(\mathbf{b})/\max_i\sum_j\max(a_{ij},0)$. Correctness was judged against HiGHS with a relative tolerance of $10^{-6}$.
+
+\subsection*{Unknown coefficients (E3)}
+\label{sec:e3setup}
+Problems P1, P7 and P8 were run with $\mathbf{c}$ treated as unknown, in three parts.
+\begin{itemize}
+\item \emph{Part A, well-specified.} Responses follow (\ref{eq:model}) with $\varepsilon\sim N(0,\sigma^2)$, where $\sigma$ is 1, 5, 10, 20 or 40\% of the true response range over the vertices, $z^*-z_{\min}$. The budget is $B=r(|V|+1)$ with $r=1,2,4$: 7, 14 and 28 runs for P1, 14, 28 and 56 for P7, and 20, 40 and 80 for P8.
+\item \emph{Part B, misspecified}, at $r=2$. Curved responses $f(\mathbf{x})=\beta_0+\mathbf{c}^{\top}\mathbf{x}-\kappa\sum_j(x_j/s_j)^2$, with $s_j$ the largest value of $x_j$ over the vertices and $\kappa$ set so that the curvature term reaches $\gamma=5$, 15 or 30\% of the range at the worst vertex, with $\sigma=5\%$. Heteroscedastic responses with standard deviation rising linearly from $0.25\sigma$ at the worst vertex to $1.75\sigma$ at the best, with $\sigma=5$, 10 and 20\%; here S4 was also run with HC3 covariance (S4h).
+\item \emph{Part C, $n=12$.} P9 with sampled vertices, $\sigma=5$ and 10\% of $z^*$, and budgets $B=4(n+1)$, $8(n+1)$, $16(n+1)$.
+\end{itemize}
+Each setting was repeated 2,000 times (500 for Part C) with fixed seeds. The outcome is the optimality loss of the chosen plan $\hat{\mathbf{x}}$,
+\begin{equation}
+L=100\times\frac{f^*-f(\hat{\mathbf{x}})}{f^*-f_{\min}}\;(\%),
+\label{eq:loss}
+\end{equation}
+evaluated with the true $f$, where $f^*$ is the true optimum over $R$ (a vertex in Parts A and C; possibly an interior point under curvature) and $f_{\min}$ the worst vertex. We report its mean with a 95\% Monte Carlo half-width, the hit rate (the share of replications that chose the best vertex), the certification rate and false-certification rate of S2 and S4, and the power of the lack-of-fit test of S2. As a decision-relevant noise scale we also report $\Delta$, the gap between the optimum and its best adjacent vertex: $\Delta/(z^*-z_{\min})$ is «dp1»\% for P1, «dp7»\% for P7, «dp8»\% for P8 and «dp9»\% for P9, so the same $\sigma$ is far harder to resolve on P8 and P9 than on P1 and P7.
+
+\subsection*{Worked example (E4)}
+One simulated study of P8 at $\sigma=10\%$ of the range and $r=2$ (40 runs, seed 2026) was analyzed in full as a practitioner would: least-squares fit, ANOVA, lack-of-fit test, LP optimum of the fit, certificate, and a follow-up of four pairs of runs along the least-certain edge (seed 2027).
+
+\subsection*{Software}
+All computations used Python with NumPy, SciPy \cite{virtanen2020} (including its HiGHS interface \cite{huangfu2018}) and Matplotlib, with fixed random seeds; one script regenerates each table and figure, and a verification script checks every number quoted in the text against the stored results.
+
+\subsection*{Use of large language models}
+The author used Claude (Anthropic), a large language model, to assist in drafting and editing the text, in writing the Python code for the numerical experiments, and in preparing the figures. All code was rerun by the author, and all text, results, figures and references were reviewed, verified and approved by the author, who takes full responsibility for the content of this article.
+
+\section*{Data availability}
+All experiments are reproducible from the Python code accompanying this article, which uses NumPy, SciPy and Matplotlib with fixed random seeds; one script regenerates each table and figure. The test problems P1--P8 are taken from \cite{taha2017}, P9 is generated by the code, and the Netlib instances are read from the public collection \cite{gay1985}; no other data were used. The code is openly available at \url{https://github.com/aalhasani/doe-lp} (release v2.1.0) and archived on Zenodo, doi: «zenodo_doi».
+
+\bibliographystyle{unsrt}
+@@BIB@@
+
+\section*{Author contributions}
+A.S.A. conceived the study, developed the method, carried out the experiments, analysed the results and wrote and reviewed the manuscript.
+
+\section*{Funding}
+The author received no specific funding for this work.
+
+\section*{Competing interests}
+The author declares no competing interests.
+
+\section*{Additional information}
+\textbf{Supplementary information} accompanies this paper: Supplementary Tables S1--S4.
+
+\noindent\textbf{Correspondence} and requests for materials should be addressed to A.S.A.
+
+\end{document}

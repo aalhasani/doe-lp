@@ -1,3 +1,4 @@
+import os
 """Fill the manuscript template with the numbers in results/*.json, so that every number in the
 text and tables comes from the experiment output.  Usage: python build_paper.py TEMPLATE OUT"""
 import json, sys
@@ -40,11 +41,15 @@ V["ratio_lo"], V["ratio_hi"] = fmt(min(ratios), 1), fmt(max(ratios), 0)
 V["ratio_oc_lo"], V["ratio_oc_hi"] = fmt(min(ratios_oc), 1), fmt(max(ratios_oc), 0)
 fa = [v for x in e3 if x["kind"] in ("linear", "hetero") for k, v in x["false_cert"].items() if v is not None]
 V["false_max"] = pct(max(fa))
+V["false_lin"] = pct(max(v for x in e3 if x["kind"] == "linear" for k, v in x["false_cert"].items() if v is not None))
+V["false_het"] = pct(max(v for x in e3 if x["kind"] == "hetero" for k, v in x["false_cert"].items() if v is not None))
+_p9c = [v for x in e3 if x["problem"].startswith("P9") for k, v in x["cert_rate"].items() if v is not None]
+V["cert_p9_txt"] = ("was reached only rarely at the budgets tried (in at most " + pct(max(_p9c)) + "\\% of replications)") if max(_p9c) > 0 else "was never reached at the budgets tried"
 fc = [v for x in e3 if x["kind"] == "curved" for k, v in x["false_cert"].items() if v is not None]
 V["false_curved"] = pct(max(fc))
 lof30 = [x["lof_power"] for x in e3 if x["kind"] == "curved" and abs(x["gamma"] - 0.30) < 1e-9]
 V["lof_lo"], V["lof_hi"] = f"{100 * min(lof30):.0f}", f"{100 * max(lof30):.0f}"
-V["zenodo_doi"] = "10.5281/zenodo.XXXXXXX"
+V["zenodo_doi"] = os.environ.get("ZENODO_DOI", "10.5281/zenodo.XXXXXXXX")
 p6 = [r for r in e1 if r["name"].startswith("P6")][0]
 V["p6ray"] = "$\\mathbf{d}=(" + ", ".join(f"{v:g}" for v in p6["evd_ray"]) + ")$"
 
@@ -336,11 +341,12 @@ Released row & Adjacent vertex & Est. gain $\pm$ SE & $t$-ratio & True gain\\
 \end{tabular}
 \end{table}"""
 k_bad = int(np.argmin(s1["lam_t"]))
+nw = {0:"none",1:"one",2:"two",3:"three",4:"all"}
 V["E4_TEXT"] = (
     f"Table~\\ref{{tab:anova}} shows one 40-run study of P8, analyzed as a practitioner would. The first-order model explained most of the variation ($R^2={s1['R2']:.3f}$, adjusted $R^2={s1['R2adj']:.3f}$; regression $F={s1['F']:.1f}$ on 4 and {s1['dfe']} degrees of freedom, $p<0.001$). "
     f"The centroid and vertex replicates gave {an['dfpe']} degrees of freedom for pure error, and the lack-of-fit test did not reject linearity ($F={an['Flof']:.2f}$ on {an['dflof']} and {an['dfpe']} degrees of freedom, $p={an['plof']:.2f}$). Every 95\\% interval contained the true coefficient. "
     f"The LP optimum of the fitted model is $\\hat{{\\mathbf{{x}}}}=(800,750,600,113.6)$. Its true net profit is {s1['true_profit']:,.0f} against the optimum of {e4['true_opt']:,.0f}: a loss of {s1['loss_eq5']:.2f}\\% of the response range by (\\ref{{eq:loss}}), or {100 - s1['pct_of_opt']:.1f}\\% of the optimal profit. "
-    f"Every standard diagnostic accepts this plan, yet it is not optimal. The certificate (Table~\\ref{{tab:cert}}) does not accept it: all four $t$-ratios are below the Bonferroni critical value {s1['tq']:.2f}, and the smallest, {min(s1['lam_t']):.2f}, belongs to the edge that releases the {rowname[s1['basis_rows'][k_bad]]} limit and moves sewing time from pants to gloves. That is exactly the edge on which the plan is wrong: its estimated gain is ${s1['gain'][k_bad]:,.0f}\\pm{s1['gain_se'][k_bad]:,.0f}$, an interval that includes zero, and its true gain is $+{s1['true_gain'][k_bad]:,.0f}$. Per sewing hour, the true margins are 75 for pants ($30/0.40$) and 81.8 for gloves ($18/0.22$), and the estimates reversed the order. "
+    f"Every standard diagnostic accepts this plan, yet it is not optimal. The certificate (Table~\\ref{{tab:cert}}) does not accept it: {nw[sum(t < s1['tq'] for t in s1['lam_t'])]} of the four $t$-ratios are below the one-sided critical value $t_{{0.95,{s1['dfe']}}}={s1['tq']:.2f}$, and the smallest, {min(s1['lam_t']):.2f}, belongs to the edge that releases the {rowname[s1['basis_rows'][k_bad]]} limit and moves sewing time from pants to gloves. That is exactly the edge on which the plan is wrong: its estimated gain is ${s1['gain'][k_bad]:,.0f}\\pm{s1['gain_se'][k_bad]:,.0f}$, an interval that includes zero, and its true gain is $+{s1['true_gain'][k_bad]:,.0f}$. Per sewing hour, the true margins are 75 for pants ($30/0.40$) and 81.8 for gloves ($18/0.22$), and the estimates reversed the order. "
     f"Following S4, four pairs of runs were added at the plan and at the adjacent vertex along that edge. The smallest $t$-ratio rose from {e4['followup'][0]['min_t']:.2f} to {min(s2['lam_t']):.2f}, but the plan did not change and was still not certified. The reason is the size of the gap: to detect a gain of {s1['true_gain'][k_bad]:,.0f} against a noise standard deviation of {e4['sd']:,.0f} at the same critical value, a simple two-sample calculation needs about {2 * (s1['tq'] * e4['sd'] / s1['true_gain'][k_bad]) ** 2:,.0f} runs at each end of the edge. "
     f"The certificate therefore gives the decision-relevant message that $R^2$ and the lack-of-fit test cannot: the plan is close to optimal, the one remaining doubt is the pants--gloves trade-off, and resolving it would cost far more runs than the {s1['loss_eq5']:.2f}\\% at stake is worth.")
 

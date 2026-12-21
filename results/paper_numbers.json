@@ -10,10 +10,13 @@
  "ratio_hi": "7",
  "ratio_oc_lo": "1.4",
  "ratio_oc_hi": "5",
- "false_max": "2.8",
- "false_curved": "8.6",
+ "false_max": "4.5",
+ "false_lin": "3.4",
+ "false_het": "4.5",
+ "cert_p9_txt": "was never reached at the budgets tried",
+ "false_curved": "15.2",
  "lof_lo": "14",
  "lof_hi": "54",
- "zenodo_doi": "10.5281/zenodo.XXXXXXX",
+ "zenodo_doi": "10.5281/zenodo.XXXXXXXX",
  "p6ray": "$\\mathbf{d}=(0, 1)$"
 }

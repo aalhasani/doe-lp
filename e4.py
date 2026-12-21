@@ -40,7 +40,7 @@ def analyse(X, y):
                 F=Freg, F_p=float(1 - stats.f.cdf(Freg, pp - 1, df)), dfe=df, lof_p=nz.lack_of_fit(X, y, pp),
                 x=xh.tolist(), true_profit=float(c @ xh + beta0),
                 loss_eq5=float(100 * (zv.max() - c @ xh) / R), pct_of_opt=float(100 * (c @ xh + beta0) / (zv.max() + beta0)),
-                certified=bool(cert), tq=float(stats.t.ppf(1 - 0.05 / n, df)), basis_rows=[str(t) for t in rows],
+                certified=bool(cert), tq=float(stats.t.ppf(1 - 0.05, df)), basis_rows=[str(t) for t in rows],
                 lam=lam.tolist(), lam_t=ts.tolist(),
                 neighbours=[(v.tolist() if v is not None else None) for u, t, v in ed],
                 gain=gains, gain_se=gain_se, true_gain=true_gain, ed=ed, S=S, Ninv=Ninv, beta=beta)
